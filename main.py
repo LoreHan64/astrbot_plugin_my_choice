@@ -41,7 +41,7 @@ def _render_template(template: str, **values) -> str:
     return _TEMPLATE_PLACEHOLDER.sub(_replace, template or "")
 
 
-@register("astrbot_plugin_my_choice", "AstrBot", "一个可以自动处理好友申请的插件", "1.2.1")
+@register("astrbot_plugin_my_choice", "AstrBot", "一个可以自动处理好友申请的插件", "1.2.2")
 class FriendRequestHandlerPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)
@@ -103,9 +103,11 @@ class FriendRequestHandlerPlugin(Star):
         if not user_id:
             user_id = UNKNOWN_USER_ID
             logger.warning(
-                "[FriendRequestHandler] 好友申请事件没有可用的 user_id（raw_message.user_id=%r，字段=%s），通知中将显示为「%s」。"
-                "通常是协议端（NapCat / LLOneBot / Lagrange）上报的请求本身缺少 user_id，可对照协议端日志排查。",
+                "[FriendRequestHandler] 好友申请事件没有可用的 user_id（raw_message.user_id=%r，flag=%r，字段=%s），通知中将显示为「%s」。"
+                "通常是协议端（SnowLuma / NapCat / LLOneBot / Lagrange）上报的请求本身缺少 user_id：例如 SnowLuma 对「从没见过的陌生人」"
+                "只能拿到 UID（存在 flag 里），本地身份缓存查不到对应 QQ 号时就上报 user_id=0。可对照协议端日志排查。",
                 raw_message.get("user_id") if isinstance(raw_message, dict) else None,
+                raw_message.get("flag") if isinstance(raw_message, dict) else None,
                 sorted(raw_message.keys()) if isinstance(raw_message, dict) else type(raw_message).__name__,
                 UNKNOWN_USER_ID,
             )
@@ -137,7 +139,13 @@ class FriendRequestHandlerPlugin(Star):
             if not flag:
                 raise ValueError("好友申请事件缺少 flag 字段，无法下发处理结果")
             client = event.bot  # 因为 get_platform_name() == 'aiocqhttp'，直接获取 client 并下发。
-            await client.api.call_action("set_friend_add_request", flag=str(flag), approve=approve)
+            # 多 bot 时一个 aiocqhttp 适配器可能承载多个账号，必须把接收本事件的 self_id 带上，
+            # 否则协议端可能用默认账号去处理，出现「b 收到申请、a 去审批」的串号问题。
+            call_params = {"flag": str(flag), "approve": approve}
+            self_id = event.get_self_id()
+            if self_id:
+                call_params["self_id"] = self_id
+            await client.api.call_action("set_friend_add_request", **call_params)
             logger.info(f"[FriendRequestHandler] 已处理好友申请 (user_id={user_id})，结果：{approve}")
         except Exception as e:
             logger.error(f"[FriendRequestHandler] 处理好友申请失败: {e}")
@@ -148,6 +156,10 @@ class FriendRequestHandlerPlugin(Star):
         if fwd_settings.get("enable_forward", False):
             target_umo = fwd_settings.get("forward_target_umo", "")
             if target_umo:
+                # 多 bot 时让通知跟随「接收本次请求的 bot」发出，避免回执串号；
+                # 目标若是 webchat 等非 aiocqhttp 平台则保持原样。
+                if fwd_settings.get("forward_via_receiving_bot", True):
+                    target_umo = self._resolve_forward_umo(target_umo, event)
                 template = fwd_settings.get("forward_template") or "收到来自 {user_id} 的好友申请，验证消息为：{comment}。\n处理结果：{result}\n判定理由：{reason}"
                 msg_text = _render_template(
                     template,
@@ -229,6 +241,38 @@ class FriendRequestHandlerPlugin(Star):
             logger.error(f"[FriendRequestHandler] 获取平台实例失败: {e}")
             return None
         return getattr(platform, "bot", None)
+
+    def _resolve_forward_umo(self, target_umo: str, event: AstrMessageEvent) -> str:
+        """计算转发通知实际应使用的 UMO。
+
+        OneBot 的 unified_msg_origin 形如 ``平台id:消息类型:会话id``，平台段决定由哪个
+        bot 实例发送。多 bot 场景下若照搬配置里写死的平台段，就会出现「b 收到好友申请、
+        回执却由 a 发出」的串号问题。这里在目标确实指向另一个 aiocqhttp 账号时，把平台段
+        换成「接收本次请求的 bot」；目标若是 webchat 等非 aiocqhttp 平台（例如集中收集箱）
+        则保持原样，避免破坏投递。
+        """
+        try:
+            platform_id = event.get_platform_id()
+        except Exception:
+            platform_id = ""
+        if not platform_id or not target_umo:
+            return target_umo
+        parts = str(target_umo).split(":", 2)
+        if len(parts) != 3:
+            return target_umo
+        target_platform, msg_type, session_id = parts
+        if target_platform == platform_id:
+            return target_umo
+        inst_name = ""
+        try:
+            inst = self.context.get_platform_inst(target_platform)
+            if inst is not None:
+                inst_name = inst.meta().name
+        except Exception:
+            inst_name = ""
+        if inst_name != "aiocqhttp":
+            return target_umo
+        return f"{platform_id}:{msg_type}:{session_id}"
 
     async def _call_onebot_api(self, event: AstrMessageEvent, action: str) -> object:
         """调用 OneBot v11 API。兼容 aiocqhttp 的两种调用方式。"""

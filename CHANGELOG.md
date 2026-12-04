@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.2.2] - 2026-11-25
+
+### Fixed
+- 修复多 bot 场景下转发回执发错账号的问题：当配置了两个及以上 aiocqhttp 账号时，若 a、b 同时在线、好友申请由 b 收到，转发通知却可能由 a 发出。现在转发通知会自动改由「接收该申请的 bot」发出（`forward_settings.forward_via_receiving_bot`，默认开启）；目标为 webchat 等非 aiocqhttp 会话时保持原行为。
+- 同一问题也体现在「审批结果」上：现在调用 `set_friend_add_request` 时会带上接收事件的 `self_id`，避免协议端用一个账号审批另一个账号收到的申请。
+- 完善 `user_id` 缺失时的诊断日志：额外打印 `flag`（部分协议端如 SnowLuma 会把陌生人的 UID 放在 `flag` 里，QQ 号解析失败时 `user_id` 为 0），并说明 SnowLuma 下「完全无关联账号」的成因。
+
 ## [v1.2.1] - 2026-11-23
 
 ### Fixed

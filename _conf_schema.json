@@ -27,7 +27,7 @@
     },
     "llm_prompt": {
         "description": "传给 LLM 的提示词",
-        "hint": "可使用变量：{user_id} 申请人 QQ，{comment} 验证信息。在聊天模型模式中，请要求模型输出 JSON 格式，包含 decision (APPROVE/REJECT) 和 reason (判定理由)。",
+        "hint": "可使用变量：{user_id} 申请人 QQ，{comment} 验证信息。在聊天模型模式中，请要求模型输出 JSON 格式，包含 decision (APPROVE/REJECT) 和 reason (判定理由)。 历史变量：{request_count} 含本次的次数、{history_count} 以往次数、{history} 记录、{last_result} 上次结果、{last_reason} 上次理由、{last_time} 上次时间。",
         "type": "text",
         "default": "用户 {user_id} 申请添加你为好友，验证留言为：「{comment}」。请根据你的人设判断是否同意该好友申请。\n请务必以 JSON 格式回复，不要包含其他无关内容。JSON 的格式如下：\n{\n  \"decision\": \"APPROVE\" 或 \"REJECT\",\n  \"reason\": \"你决定同意或拒绝的具体理由\"\n}"
     },
@@ -56,9 +56,44 @@
             },
             "forward_template": {
                 "description": "转发消息文本格式",
-                "hint": "可使用变量：{user_id} 申请人，{comment} 验证信息，{result} 处理结果，{reason} 处理理由。",
+                "hint": "可使用变量：{user_id} 申请人 QQ 号（无法核实时显示可用的 UID 或未知QQ号），{comment} 验证信息，{result} 处理结果，{reason} 处理理由。 历史变量：{request_count} 含本次的次数、{history_count} 以往次数、{history} 记录、{last_result} 上次结果、{last_reason} 上次理由、{last_time} 上次时间。",
                 "type": "string",
                 "default": "收到来自 {user_id} 的好友申请，验证消息为：{comment}。\n处理结果：{result}\n判定理由：{reason}"
+            }
+        }
+    },
+    "request_history": {
+        "description": "申请记录与重复申请识别",
+        "type": "object",
+        "items": {
+            "enabled": {
+                "description": "启用申请记录",
+                "hint": "在本地保存申请人 QQ、UID、留言、决定及理由。关闭后停止记录与查询，保留已有数据。",
+                "type": "bool",
+                "default": true
+            },
+            "inject_history": {
+                "description": "向模型提供历史申请记录",
+                "hint": "开启后会将历史资料发送给配置的模型。旧提示词会在重复申请时自动附加历史。",
+                "type": "bool",
+                "default": true
+            },
+            "history_limit": {
+                "description": "最多提供的历史条数",
+                "type": "int",
+                "default": 5,
+                "slider": {"min": 1, "max": 20, "step": 1}
+            },
+            "retention_days": {
+                "description": "记录保留天数",
+                "hint": "0 表示永久保留。申请次数按保留期内的记录计算。",
+                "type": "int",
+                "default": 90
+            },
+            "include_reason": {
+                "description": "向模型提供历史判定理由",
+                "type": "bool",
+                "default": true
             }
         }
     },

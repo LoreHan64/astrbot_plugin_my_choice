@@ -49,7 +49,7 @@ def _render_template(template: str, **values) -> str:
     return _TEMPLATE_PLACEHOLDER.sub(_replace, template or "")
 
 
-@register("astrbot_plugin_my_choice", "AstrBot", "自动处理好友申请，支持模型判定、重复申请识别与社交管理面板。", "1.4.0")
+@register("astrbot_plugin_my_choice", "LoreHan64", "按固定规则或 Bot 人设审批 QQ 好友申请，识别重复申请。可在管理面板查看好友、群聊和申请记录。", "1.4.0")
 class FriendRequestHandlerPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)

@@ -25,6 +25,8 @@
 
 ## 安装方式
 
+需要 **AstrBot 4.21.0 及以上**。
+
 在插件市场搜索本插件点击下载，或者
 [点按此处](https://github.com/LoreHan64/astrbot_plugin_my_choice/archive/refs/heads/master.zip)
 下载文件，在 Astrbot WebUI → 插件 中选择从文件安装。

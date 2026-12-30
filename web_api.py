@@ -5,11 +5,11 @@ import json
 import logging
 import re
 from datetime import datetime
-from functools import wraps
+from copy import deepcopy
+from functools import lru_cache, wraps
 from pathlib import Path
 
 PLUGIN = "astrbot_plugin_my_choice"
-_SCHEMA = json.loads(Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8"))
 _LOG = logging.getLogger(__name__)
 
 
@@ -19,8 +19,16 @@ class PanelError(Exception):
         self.code = code
 
 
-def _config(values, schema=_SCHEMA, validate=False):
+@lru_cache(maxsize=1)
+def _schema():
+    # A missing settings file must not prevent the core plugin from importing.
+    return json.loads(Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8-sig"))
+
+
+def _config(values, schema=None, validate=False):
     """Only expose schema fields. Require complete, typed data for writes."""
+    if schema is None:
+        schema = _schema()
     if not isinstance(values, dict) or (validate and values.keys() != schema.keys()):
         raise PanelError("配置项不完整或已变更，请刷新页面")
     result = {}
@@ -109,7 +117,8 @@ class WebAPI:
     def register(self):
         try:
             from astrbot.api.web import error_response, json_response, request
-        except ImportError:
+        except ImportError as exc:
+            _LOG.warning("社交管理面板需 AstrBot 4.26.0+，Web API 不可用，已跳过面板注册。好友审批仍可使用。%s", exc)
             return
 
         def endpoint(callback):
@@ -234,8 +243,9 @@ class WebAPI:
     async def settings(self, request):
         values = _config(self.plugin.config)
         providers = [p.provider_config.get("id") for p in self.context.get_all_providers()]
-        personas = [p["name"] for p in self.context.persona_manager.personas_v3]
-        return dict(config=values, schema=_SCHEMA, revision=_revision(values),
+        personas = [p["name"] for p in self.context.persona_manager.personas_v3
+                    if isinstance(p, dict) and p.get("name")]
+        return dict(config=values, schema=_schema(), revision=_revision(values),
                     providers=[p for p in providers if p], personas=personas)
 
     async def save_settings(self, request):
@@ -254,10 +264,11 @@ class WebAPI:
             config = self.plugin.config
             if payload.get("revision") != _revision(_config(config)):
                 raise PanelError("配置已被更新，请刷新后重试", 409)
-            before = dict(config)
+            before = deepcopy(dict(config))
             try:
                 save = getattr(config, "save_config_async", None)
                 if callable(save):
+                    # AstrBot returns False if a newer snapshot was committed.
                     if await save(values) is False:
                         raise PanelError("配置已被更新，请刷新后重试", 409)
                 else:

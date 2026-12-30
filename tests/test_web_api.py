@@ -145,11 +145,33 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             await self.api.save_settings(self.req)
         self.assertEqual(self.plugin.config, {})
 
+    async def test_nested_config_survives_failed_write(self):
+        config = self.plugin.config
+        config["request_history"] = {"retention_days": 7}
+        payload = await self.api.settings(self.req)
+        payload["config"]["request_history"]["retention_days"] = 12
+        self.req.json = AsyncMock(return_value=payload)
+
+        async def failed(values):
+            config["request_history"].update(values["request_history"])
+            raise OSError
+
+        config.save_config_async = failed
+        with self.assertRaises(OSError):
+            await self.api.save_settings(self.req)
+        self.assertEqual(config["request_history"], {"retention_days": 7})
+
+    async def test_missing_persona_name(self):
+        self.context.persona_manager.personas_v3.extend([{}, None])
+        self.assertEqual((await self.api.settings(self.req))["personas"], ["persona"])
+
     async def test_registered_routes_require_login_and_unload(self):
         web = SimpleNamespace(request=self.req, json_response=lambda data: data,
                               error_response=lambda message, status_code: status_code)
         with patch.dict(sys.modules, {"astrbot.api.web": None}):
-            self.api.register()
+            with self.assertLogs("web_api", "WARNING") as logs:
+                self.api.register()
+            self.assertIn("4.26.0", logs.output[0])
             self.assertFalse(self.routes)
         with patch.dict(sys.modules, {"astrbot.api.web": web}):
             self.api.register()

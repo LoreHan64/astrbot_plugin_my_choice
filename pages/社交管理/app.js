@@ -52,6 +52,11 @@
         throw new Error(response?.message || '接口不可用，请确认 AstrBot 版本和插件状态。');
       }
       return response;
+    } catch (error) {
+      if (/未找到该路由|route not found/i.test(error.message)) {
+        throw new Error('面板接口不可用。社交管理需要 AstrBot 4.26.0 或更高版本。旧版请使用原生插件设置和管理指令，已升级请重载插件。');
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
     }

@@ -173,6 +173,11 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt.count("先前留言"), 1)
         self.assertNotIn("不认识", prompt)
 
+    async def test_invalid_retention_disables_cleanup(self):
+        for invalid in (None, "invalid"):
+            self.p.config["request_history"] = {"retention_days": invalid}
+            self.assertEqual(self.p._days(), 0)
+
     async def test_initialize_data_directory(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

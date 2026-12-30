@@ -1,6 +1,6 @@
 name: astrbot_plugin_my_choice
 display_name: My Choice · 社交自主权
-desc: 按固定规则或 Bot 人设审批 QQ 好友申请，识别重复申请。可在管理面板查看好友、群聊和申请记录。
+desc: 按固定规则或 Bot 人设审批 QQ 好友申请，识别重复申请。AstrBot 4.26.0 及以上可在管理面板查看好友、群聊和申请记录。
 version: v1.4.0
 author: LoreHan64
 repo: https://github.com/LoreHan64/astrbot_plugin_my_choice

@@ -49,7 +49,7 @@ def _render_template(template: str, **values) -> str:
     return _TEMPLATE_PLACEHOLDER.sub(_replace, template or "")
 
 
-@register("astrbot_plugin_my_choice", "LoreHan64", "按固定规则或 Bot 人设审批 QQ 好友申请，识别重复申请。可在管理面板查看好友、群聊和申请记录。", "1.4.0")
+@register("astrbot_plugin_my_choice", "LoreHan64", "按固定规则或 Bot 人设审批 QQ 好友申请，识别重复申请。AstrBot 4.26.0 及以上可在管理面板查看好友、群聊和申请记录。", "1.4.0")
 class FriendRequestHandlerPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)
@@ -62,7 +62,11 @@ class FriendRequestHandlerPlugin(Star):
         return self.config.get("request_history") or {}
 
     def _days(self):
-        return max(0, int(self._settings().get("retention_days", 90)))
+        try:
+            return max(0, int(self._settings().get("retention_days", 90)))
+        except (TypeError, ValueError, OverflowError):
+            logger.warning("[My Choice] 记录保留天数无效，暂不清理历史记录")
+            return 0
 
     async def initialize(self):
         if self._settings().get("enabled", True):

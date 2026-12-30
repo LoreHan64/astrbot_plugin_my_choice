@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>My Choice · 社交管理</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./settings.css">
+  <script defer src="./settings.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <div class="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="10" fill="currentColor"/>
+          <path d="M8 22V10l8 9 8-9v12" stroke="var(--surface)" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="3"/>
+          <circle cx="16" cy="10" r="2" fill="var(--surface)"/>
+        </svg>
+        My Choice
+      </div>
+      <nav aria-label="主导航">
+        <button data-tab="overview" aria-current="page">
+          <svg viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z"/></svg>概览
+        </button>
+        <button data-tab="contacts">
+          <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0m0-17a4 4 0 0 1 0 8m2 3q4 1 4 6"/></svg>联系人
+        </button>
+        <button data-tab="requests">
+          <svg viewBox="0 0 24 24"><path d="M4 11a9 9 0 1 1 1 6m-4-9 3 4 4-4m5-1v6l3 2"/></svg>申请记录
+        </button>
+        <button data-tab="settings">
+          <svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>设置
+        </button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <h1 id="title">概览</h1>
+      <div id="account">
+        <select id="bot" aria-label="当前账号" disabled><option>正在连接…</option></select>
+        <button id="refresh" class="btn" aria-label="刷新账号与数据" title="刷新账号与数据">
+          <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="startup" class="panel notice" role="status">正在连接 AstrBot…</div>
+    <section id="overview" aria-label="概览" hidden></section>
+    <section id="contacts" aria-label="联系人" hidden>
+      <div class="toolbar">
+        <div class="switch">
+          <button data-kind="friends" aria-pressed="true">好友</button>
+          <button data-kind="groups" aria-pressed="false">群聊</button>
+        </div>
+        <input type="search" id="contact-search" aria-label="搜索联系人" placeholder="搜索 QQ 号、昵称或备注">
+      </div>
+      <div id="contacts-list" class="panel"></div>
+    </section>
+    <section id="requests" aria-label="申请记录" hidden>
+      <form class="toolbar" id="filters">
+        <select id="status" aria-label="筛选处理结果">
+          <option value="">全部结果</option>
+          <option value="APPROVE">已同意</option>
+          <option value="REJECT">已拒绝</option>
+          <option value="FAILED">执行失败</option>
+          <option value="PROCESSING">未完成</option>
+        </select>
+        <input type="search" id="request-search" aria-label="搜索申请记录" placeholder="QQ、UID、#编号或关键词">
+        <button class="btn primary">查询</button>
+      </form>
+      <div id="requests-list" class="panel"></div>
+    </section>
+    <section id="settings" aria-label="设置" hidden></section>
+  </main>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="line-title">
+      <h2 id="detail-title"></h2>
+      <form method="dialog"><button class="btn" aria-label="关闭详情" autofocus>关闭</button></form>
+    </div>
+    <dl id="fields"></dl>
+    <div id="related"></div>
+  </dialog>
+</body>
+</html>

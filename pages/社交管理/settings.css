@@ -1,0 +1,66 @@
+#settings fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+#settings .panel { min-width: 0; padding: var(--gap); }
+#settings h2 { margin-bottom: 12px; }
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 16px;
+}
+.setting-row.toggle, .setting-row.int { grid-template-columns: minmax(0, 1fr) auto; }
+.setting-row label { font-weight: 500; }
+.setting-row p { grid-column: 1 / -1; }
+.setting-row input[type="number"] { width: 8em; }
+.setting-row input[type="checkbox"] {
+  appearance: none;
+  background: var(--muted);
+  border-radius: 20px;
+  margin: 0;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  cursor: pointer;
+}
+.setting-row input[type="checkbox"]::before {
+  content: "";
+  display: block;
+  height: 18px;
+  width: 18px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.setting-row input[type="checkbox"]:checked { background: var(--accent); }
+.setting-row input[type="checkbox"]:checked::before { transform: translateX(18px); }
+.setting-row textarea { resize: vertical; line-height: 1.55; }
+.setting-row summary { color: var(--accent); cursor: pointer; padding-block: 5px; font-size: .92rem; }
+.setting-row :is(input, textarea, select) { scroll-margin-bottom: calc(var(--nav-height) + 140px); }
+.settings-actions {
+  position: sticky;
+  bottom: var(--nav-height);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--gap);
+}
+#settings .settings-actions { padding-block: 12px; }
+.settings-actions p { flex: 1 1 180px; color: var(--muted); font-size: .93rem; }
+.settings-actions .error { color: var(--danger); }
+@media (max-width: 840px) {
+  #settings fieldset { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .settings-actions p { flex-basis: 100%; }
+  .settings-actions button { flex: 1; }
+  .setting-row.int { grid-template-columns: minmax(0, 1fr); }
+  .setting-row input[type="number"] { width: 100%; }
+}

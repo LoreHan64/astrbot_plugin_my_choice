@@ -1,7 +1,7 @@
 name: astrbot_plugin_my_choice
 display_name: Friend Request Handler
-desc: 自动处理好友申请，支持模型判定、重复申请识别与申请记录查询。
-version: v1.3.0
+desc: 自动处理好友申请，支持模型判定、重复申请识别与社交管理面板。
+version: v1.4.0
 author: LoreHan64
 repo: https://github.com/LoreHan64/astrbot_plugin_my_choice
 support_platforms:

@@ -10,6 +10,7 @@ from astrbot.api.message_components import Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools, register
 
 from .request_history import Request, RequestHistory, display_time, history_values, result
+from .web_api import WebAPI
 
 # 协议端（NapCat / LLOneBot / Lagrange）个别情况下会把 user_id 上报成 null 或空串，
 # 直接渲染会让通知里的 QQ 号变成空白，这里统一兜底成一个可读占位。
@@ -48,7 +49,7 @@ def _render_template(template: str, **values) -> str:
     return _TEMPLATE_PLACEHOLDER.sub(_replace, template or "")
 
 
-@register("astrbot_plugin_my_choice", "AstrBot", "自动处理好友申请，支持模型判定、重复申请识别与申请记录查询。", "1.3.0")
+@register("astrbot_plugin_my_choice", "AstrBot", "自动处理好友申请，支持模型判定、重复申请识别与社交管理面板。", "1.4.0")
 class FriendRequestHandlerPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)
@@ -66,6 +67,12 @@ class FriendRequestHandlerPlugin(Star):
     async def initialize(self):
         if self._settings().get("enabled", True):
             await self._ensure_store()
+        self._web = WebAPI(self)
+        self._web.register()
+
+    async def terminate(self):
+        if web := getattr(self, "_web", None):
+            web.unregister()
 
     async def _ensure_store(self):
         async with self._init_lock:

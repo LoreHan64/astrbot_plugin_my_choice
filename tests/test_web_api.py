@@ -165,6 +165,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.context.persona_manager.personas_v3.extend([{}, None])
         self.assertEqual((await self.api.settings(self.req))["personas"], ["persona"])
 
+    async def test_adapter_and_provider_variants(self):
+        platform = self.context.platform_manager.platform_insts[0]
+        client = platform.bot
+        del platform.bot
+        self.assertEqual(self.api._online(), {})
+        platform.get_client = lambda: client
+        self.assertIs(self.api._online()[self.scope], client)
+        self.context.get_all_providers = lambda: [None, {}, {"provider_config": {"id": "ok"}}]
+        self.context.persona_manager.personas_v3 = [SimpleNamespace(name="test")]
+        result = await self.api.settings(self.req)
+        self.assertEqual(result["providers"], ["ok"])
+        self.assertEqual(result["personas"], ["test"])
+
     async def test_registered_routes_require_login_and_unload(self):
         web = SimpleNamespace(request=self.req, json_response=lambda data: data,
                               error_response=lambda message, status_code: status_code)

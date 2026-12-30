@@ -65,7 +65,7 @@ window.createSettings = function createSettings(container, { get, post }) {
     };
     function refreshPreview() {
       const template = el.value || (prompt ? "" : spec.default);
-      preview.textContent = template.replace(/\{(\w+)\}/g, (token, key) => Object.hasOwn(sample, key) ? sample[key] : token);
+      preview.textContent = template.replace(/\{(\w+)\}/g, (token, key) => Object.prototype.hasOwnProperty.call(sample, key) ? sample[key] : token);
     }
     const tokens = spec.hint.match(/\{\w+\}/g) || [];
     for (const token of new Set(tokens)) {

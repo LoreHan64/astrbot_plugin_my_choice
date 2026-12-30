@@ -4,8 +4,8 @@ import hashlib
 import json
 import logging
 import re
-from datetime import datetime
 from copy import deepcopy
+from datetime import datetime
 from functools import lru_cache, wraps
 from pathlib import Path
 
@@ -76,10 +76,10 @@ def _history(store, scope, query):
     with store.connection() as db:
         db.execute("BEGIN")
         stats = db.execute("""
-            SELECT COUNT(*) FILTER (WHERE request_time>=?) AS today,
-                COUNT(*) FILTER (WHERE status='SUCCESS' AND decision='APPROVE') AS approved,
-                COUNT(*) FILTER (WHERE status='SUCCESS' AND decision='REJECT') AS rejected,
-                COUNT(*) FILTER (WHERE status='FAILED') AS failed
+            SELECT COUNT(CASE WHEN request_time>=? THEN 1 END) AS today,
+                COUNT(CASE WHEN status='SUCCESS' AND decision='APPROVE' THEN 1 END) AS approved,
+                COUNT(CASE WHEN status='SUCCESS' AND decision='REJECT' THEN 1 END) AS rejected,
+                COUNT(CASE WHEN status='FAILED' THEN 1 END) AS failed
         """ + where, (today, *scope)).fetchone()
         if status in ("APPROVE", "REJECT"):
             where += " AND status='SUCCESS' AND decision=?"
@@ -155,7 +155,9 @@ class WebAPI:
     def unregister(self):
         routes = getattr(self.context, "registered_web_apis", None)
         if isinstance(routes, list):
-            routes[:] = [route for route in routes if route[1] not in self._handlers]
+            routes[:] = [route for route in routes if not (
+                isinstance(route, (tuple, list)) and len(route) >= 2 and route[1] in self._handlers
+            )]
         self._handlers.clear()
 
     def _online(self):
@@ -165,7 +167,8 @@ class WebAPI:
             if meta.name != "aiocqhttp":
                 continue
             # aiocqhttp exposes the connected reverse WebSocket API clients by self_id.
-            client = platform.bot
+            get_client = getattr(platform, "get_client", None)
+            client = get_client() if callable(get_client) else getattr(platform, "bot", None)
             accounts = getattr(client, "_wsr_api_clients", {})
             if isinstance(accounts, dict):
                 for account in list(accounts):
@@ -242,11 +245,23 @@ class WebAPI:
 
     async def settings(self, request):
         values = _config(self.plugin.config)
-        providers = [p.provider_config.get("id") for p in self.context.get_all_providers()]
-        personas = [p["name"] for p in self.context.persona_manager.personas_v3
-                    if isinstance(p, dict) and p.get("name")]
+
+        def field(item, key):
+            return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+        providers = []
+        for provider in self.context.get_all_providers() or ():
+            provider_id = field(field(provider, "provider_config"), "id")
+            if isinstance(provider_id, str) and provider_id:
+                providers.append(provider_id)
+        personas = []
+        manager = getattr(self.context, "persona_manager", None)
+        for persona in getattr(manager, "personas_v3", ()) or ():
+            name = field(persona, "name")
+            if isinstance(name, str) and name:
+                personas.append(name)
         return dict(config=values, schema=_schema(), revision=_revision(values),
-                    providers=[p for p in providers if p], personas=personas)
+                    providers=providers, personas=personas)
 
     async def save_settings(self, request):
         payload = await request.json()

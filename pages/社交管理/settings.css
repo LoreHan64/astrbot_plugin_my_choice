@@ -42,10 +42,10 @@
 .setting-row input[type="checkbox"]:checked::before { transform: translateX(18px); }
 .setting-row textarea { resize: vertical; line-height: 1.55; }
 .setting-row summary { color: var(--accent); cursor: pointer; padding-block: 5px; font-size: .92rem; }
-.setting-row :is(input, textarea, select) { scroll-margin-bottom: calc(var(--nav-height) + 140px); }
+.setting-row :is(input, textarea, select) { scroll-margin-bottom: calc(var(--bottom-inset) + 140px); }
 .settings-actions {
   position: sticky;
-  bottom: var(--nav-height);
+  bottom: var(--bottom-inset);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

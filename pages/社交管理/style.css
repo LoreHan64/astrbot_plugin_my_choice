@@ -10,7 +10,7 @@
   --danger: #aa353b;
   --radius: 14px;
   --gap: clamp(14px, 2vw, 24px);
-  --nav-height: 0px;
+  --bottom-inset: env(safe-area-inset-bottom, 0px);
   font: 15px/1.55 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -74,7 +74,7 @@ nav svg, .btn svg {
 nav { display: flex; gap: 4px; }
 nav button { padding: 10px clamp(10px, 1.5vw, 20px); border-radius: 9px; color: var(--muted); }
 nav [aria-current] { color: var(--accent); background: var(--soft); }
-main.wrap { padding: var(--gap) 0 calc(var(--nav-height) + 30px); }
+main.wrap { padding: var(--gap) 0 calc(var(--bottom-inset) + 30px); }
 .heading { margin-bottom: var(--gap); flex-wrap: wrap; }
 #account, .toolbar, .switch { display: flex; align-items: center; gap: 8px; }
 #account { min-width: 0; }
@@ -137,18 +137,22 @@ dialog .line-title { position: sticky; top: 0; border-bottom: 1px solid var(--li
   .text-link:hover { text-decoration: underline; }
 }
 @media (max-width: 720px) {
-  :root { --nav-height: calc(64px + env(safe-area-inset-bottom)); }
+  :root { --brand-height: 50px; scroll-padding-top: 54px; }
   input, select, textarea { font-size: 16px; }
-  .topbar .wrap { min-height: 54px; }
-  .brand { font-size: 1.1rem; }
+  .topbar { position: sticky; top: calc(-1 * var(--brand-height)); z-index: 10; }
+  .topbar .wrap { flex-direction: column; align-items: stretch; gap: 0; }
+  .brand { height: var(--brand-height); justify-content: flex-start; font-size: 1.1rem; }
   .brand svg { width: 27px; }
-  nav {
-    position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
-    background: var(--surface); border-top: 1px solid var(--line);
-    padding: 0 0 env(safe-area-inset-bottom); height: var(--nav-height);
+  nav { gap: 0; overflow-x: auto; }
+  nav svg { display: none; }
+  nav button {
+    flex: 1 0 auto; min-width: max-content; min-height: 46px; padding: 0 8px;
+    border-radius: 0; white-space: nowrap; outline-offset: -3px;
   }
-  nav button { flex: 1; flex-direction: column; font-size: .8rem; padding: 0; gap: 3px; }
-  nav button[aria-current] { background: none; font-weight: 700; }
+  nav button[aria-current] {
+    background: none; font-weight: 700;
+    box-shadow: inset 0 -3px var(--accent);
+  }
   h1 { font-size: 1.25rem; }
   #account { flex: 1; justify-content: flex-end; }
   #bot { padding-inline: 7px; font-size: .92rem; }

@@ -15,6 +15,78 @@ window.createSettings = function createSettings(container, { get, post }) {
   container.replaceChildren(form);
   let data, baseline, discardPending = false, busy = false, changed = false;
   const controls = new Map();
+  const sections = new Map();
+  let current = "";
+  const titles = { "": "好友审批", forward_settings: "消息回执", request_history: "历史记录", list_commands: "列表指令" };
+  const labels = {
+    chat_provider: "审批模型", persona_id: "使用人设", enable_forward: "发送审批回执",
+    forward_target_umo: "接收会话 UMO", forward_via_receiving_bot: "由收到申请的 Bot 发送",
+    enabled: "保存申请记录", inject_history: "让模型参考以往申请", include_reason: "包含历史判定理由",
+    enable_list_commands: "允许管理员查询列表", list_private_only: "仅限私聊",
+  };
+  const tips = {
+    forward_target_umo: "填写接收通知的会话标识，可在目标会话发送 /sid 获取。",
+    forward_via_receiving_bot: "仅适用于 OneBot 会话。关闭后固定由目标会话指定的账号发送。",
+    enabled: "关闭后暂停写入和查询，已保存的数据会保留。",
+    inject_history: "模型审批时会将历史申请发送给所选模型。",
+    retention_days: "设为 0 永久保留。重复申请次数按保留期内的记录计算。",
+    enable_list_commands: "控制 /好友列表 和 /群列表，不影响面板查询。",
+    list_private_only: "避免在群聊中公开好友和群信息。",
+    list_max_entries: "设为 0 表示不限制。",
+    list_entries_per_node: "列表按此数量拆分为合并转发节点。",
+  };
+
+  function element(tag, cls, text) {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  function selectSection(key) {
+    current = key;
+    for (const [name, { panel, tab }] of sections) {
+      panel.hidden = name !== key;
+      tab.setAttribute("aria-pressed", String(name === key));
+    }
+  }
+
+  function editor(row, el, spec) {
+    const prompt = el.id === "setting-llm_prompt";
+    const details = element("details", "editor");
+    const summary = element("summary", "", prompt ? "编辑审批提示词" : "编辑回执模板");
+    details.open = !prompt;
+    const tools = element("div", "variables");
+    const preview = element("pre", "sample");
+    const sample = {
+      user_id: "123456789", comment: "你好，我是读书群的小林。", result: "同意", reason: "来自共同的读书群",
+      request_count: "2", history_count: "1", history: "上次申请：拒绝", last_result: "拒绝",
+      last_reason: "未提供验证信息", last_time: "2026-12-01 15:00:00",
+    };
+    function refreshPreview() {
+      const template = el.value || (prompt ? "" : spec.default);
+      preview.textContent = template.replace(/\{(\w+)\}/g, (token, key) => Object.hasOwn(sample, key) ? sample[key] : token);
+    }
+    const tokens = spec.hint.match(/\{\w+\}/g) || [];
+    for (const token of new Set(tokens)) {
+      const insert = button(token, () => {
+        el.setRangeText(token, el.selectionStart, el.selectionEnd, "end");
+        el.focus();
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      tools.append(insert);
+    }
+    const variables = element("details", "tokens");
+    variables.append(element("summary", "", "插入变量"), tools, element("p", "minor", spec.hint));
+    const example = element("details", "example");
+    example.open = !prompt;
+    example.append(element("summary", "", "预览示例 · 使用虚构数据"), preview);
+    el.setAttribute("aria-label", spec.description);
+    el.addEventListener("input", refreshPreview);
+    refreshPreview();
+    details.append(summary, el, variables, example);
+    row.replaceChildren(details);
+  }
 
   function button(text, handler) {
     const el = document.createElement("button");
@@ -71,21 +143,34 @@ window.createSettings = function createSettings(container, { get, post }) {
     row.className = "setting-row " + (el.type === "checkbox" ? "toggle" : spec.type);
     const label = document.createElement("label");
     label.htmlFor = el.id;
-    label.textContent = spec.description;
+    label.textContent = labels[key] || spec.description;
     row.append(label, el);
-    if (spec.hint) {
-      const hint = document.createElement("p");
-      hint.className = "minor";
+    if (tips[key]) {
+      const hint = element("p", "minor", tips[key]);
       hint.id = el.id + "-hint";
-      hint.textContent = spec.hint;
       el.setAttribute("aria-describedby", hint.id);
-      if (el.type === "textarea") {
-        const details = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = "模板变量与说明";
-        details.append(summary, hint);
-        row.append(details);
-      } else row.append(hint);
+      row.append(hint);
+    }
+    if (el.type === "textarea") editor(row, el, spec);
+    if (key === "handling_mode") {
+      const choices = element("div", "mode-options");
+      choices.setAttribute("role", "group");
+      choices.setAttribute("aria-label", "审批方式");
+      for (const [value, name, hint] of [
+        ["llm_chat", "模型判断", "结合人设与留言"],
+        ["auto_accept", "自动同意", "通过全部申请"],
+        ["auto_reject", "自动拒绝", "拒绝全部申请"],
+      ]) {
+        const option = button("", () => {
+          el.value = value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        option.dataset.mode = value;
+        option.append(element("strong", "", name), element("span", "", hint));
+        choices.append(option);
+      }
+      el.hidden = label.hidden = true;
+      row.append(choices, element("p", "mode-note minor"));
     }
     parent.append(row);
   }
@@ -93,22 +178,26 @@ window.createSettings = function createSettings(container, { get, post }) {
   function render(response) {
     data = response;
     controls.clear();
-    fields.replaceChildren();
-    const basic = {};
-    const groups = [["", "好友审批", basic, data.config]];
-    for (const [key, spec] of Object.entries(data.schema)) {
-      if (spec.type === "object") groups.push([key, spec.description, spec.items, data.config[key]]);
-      else basic[key] = spec;
-    }
-    for (const [group, title, specs, values] of groups) {
-      const panel = document.createElement("section");
-      panel.className = "panel";
-      const heading = document.createElement("h2");
-      heading.textContent = title;
-      panel.append(heading);
-      for (const [key, spec] of Object.entries(specs)) addField(panel, key, spec, values, group);
+    sections.clear();
+    const menu = element("div", "settings-menu panel");
+    fields.replaceChildren(menu);
+    const basic = Object.fromEntries(Object.entries(data.schema).filter(([, spec]) => spec.type !== "object"));
+    for (const [group, title] of Object.entries(titles)) {
+      const panel = element("section", "panel settings-pane");
+      const tab = button("", () => selectSection(group));
+      const summary = element("span", "minor");
+      tab.append(element("strong", "", title), summary);
+      menu.append(tab);
+      sections.set(group, { panel, tab, summary });
+      panel.append(element("h2", "", title));
+      const specs = group ? data.schema[group].items : basic;
+      const keys = group === "request_history"
+        ? ["enabled", "retention_days", "inject_history", "history_limit", "include_reason"]
+        : Object.keys(specs);
+      for (const key of keys) addField(panel, key, specs[key], group ? data.config[group] : data.config, group);
       fields.append(panel);
     }
+    selectSection(current);
     baseline = JSON.stringify(read());
     update();
   }
@@ -127,6 +216,30 @@ window.createSettings = function createSettings(container, { get, post }) {
   function update() {
     const config = read();
     const forward = config.forward_settings;
+    const history = config.request_history;
+    const lists = config.list_commands;
+    const model = config.handling_mode === "llm_chat";
+    for (const option of fields.querySelectorAll("[data-mode]")) {
+      const active = option.dataset.mode === config.handling_mode;
+      option.setAttribute("aria-pressed", String(active));
+      if (active) sections.get("").summary.textContent = option.querySelector("strong").textContent;
+    }
+    fields.querySelector(".mode-note").textContent = model
+      ? "未指定模型或人设时，跟随当前会话的默认设置。"
+      : "保存后所有账号将" + sections.get("").summary.textContent + "好友申请，不调用模型。";
+    sections.get("forward_settings").summary.textContent = forward.enable_forward ? "已开启" : "已关闭";
+    sections.get("request_history").summary.textContent = !history.enabled ? "已关闭"
+      : history.retention_days === 0 ? "永久保留" : "保留 " + (history.retention_days ?? "—") + " 天";
+    sections.get("list_commands").summary.textContent = !lists.enable_list_commands ? "已关闭"
+      : lists.list_private_only ? "仅限私聊" : "私聊和群聊";
+    function visible(on, ...keys) {
+      for (const key of keys) controls.get(key).closest(".setting-row").hidden = !on;
+    }
+    visible(model, "chat_provider", "persona_id", "llm_prompt");
+    visible(forward.enable_forward, "forward_target_umo", "forward_via_receiving_bot", "forward_template");
+    visible(history.enabled, "retention_days", "inject_history");
+    visible(history.enabled && history.inject_history, "history_limit", "include_reason");
+    visible(lists.enable_list_commands, "list_private_only", "list_max_entries", "list_entries_per_node");
     const target = controls.get("forward_target_umo");
     const valid = !forward.enable_forward || /^[^:\s]+:[^:\s]+:\S+$/.test(target.value);
     target.setCustomValidity(valid ? "" : "请填写完整的目标会话，格式为 平台 ID:消息类型:会话 ID");
@@ -172,9 +285,21 @@ window.createSettings = function createSettings(container, { get, post }) {
     reload.textContent = "重新读取";
     update();
   });
+  // Reveal a hidden pane before asking the browser to focus its invalid field.
+  form.noValidate = true;
   form.addEventListener("submit", event => {
     event.preventDefault();
-    if (changed) request(true);
+    if (!changed || busy) return;
+    for (const el of controls.values()) {
+      if (el.validity.valid) continue;
+      selectSection(el.name.includes(".") ? el.name.split(".")[0] : "");
+      el.closest(".setting-row").hidden = false;
+      const details = el.closest("details");
+      if (details) details.open = true;
+      el.reportValidity();
+      return;
+    }
+    request(true);
   });
   return { open: load, dirty: () => changed };
 };

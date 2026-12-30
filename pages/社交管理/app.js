@@ -98,14 +98,38 @@
     parent.append(header);
   }
 
+  // Local identity marks keep the panel independent of external avatar services.
+  function identityLabel(text, id, group = false) {
+    const label = node('span', null, 'identity');
+    const mark = node('span', null, 'mark');
+    const key = String(id || text);
+    const hue = Array.from(key).reduce((sum, ch) => (sum * 31 + ch.codePointAt(0)) % 6, 0);
+    mark.classList.add('tone-' + hue);
+    mark.setAttribute('aria-hidden', 'true');
+    mark.append(icon(group ? 'M3 4h18v13H9l-5 4v-4H3zM8 9h8m-8 4h5'
+      : 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M5 21v-1a7 6 0 0 1 14 0v1'));
+    label.append(mark, node('span', text, 'truncate'));
+    return label;
+  }
+
+  function icon(path) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const shape = document.createElementNS(svg.namespaceURI, 'path');
+    shape.setAttribute('d', path);
+    svg.append(shape);
+    return svg;
+  }
+
   function requestList(parent, rows) {
     listHeader(parent, ['申请人', '验证留言', '申请时间', '处理结果']);
     for (const row of rows) {
       const item = button(null, () => requestDetails(row), 'record');
       const color = row.status === 'FAILED' ? 'failed'
-        : row.status === 'SUCCESS' && row.decision === 'APPROVE' ? 'approved' : '';
+        : row.status === 'SUCCESS' && row.decision === 'APPROVE' ? 'approved' : row.status === 'SUCCESS' ? 'rejected' : '';
       item.append(
-        node('span', row.user_id || row.user_uid || '未知账号', 'truncate'),
+        identityLabel(row.user_id || row.user_uid || '未知账号', row.user_id || row.user_uid),
         node('span', row.comment || '无留言', 'truncate minor'),
         node('span', time(row.request_time), 'minor'),
         node('span', status(row), 'badge ' + color),
@@ -115,13 +139,15 @@
   }
 
   function overview(data) {
-    const metrics = node('div', null, 'panel metrics');
-    for (const [title, value] of [
-      ['今日申请', data.today], ['累计同意', data.approved],
-      ['累计拒绝', data.rejected], ['执行失败', data.failed],
+    const metrics = node('div', null, 'metrics');
+    for (const [title, value, type, path] of [
+      ['今日申请', data.today, 'today', 'M4 5h16v15H4zM8 3v4m8-4v4M4 10h16m-11 5h6'],
+      ['累计同意', data.approved, 'approved', 'M4 12l5 5L20 6'],
+      ['累计拒绝', data.rejected, 'rejected', 'M6 6l12 12M6 18L18 6'],
+      ['执行失败', data.failed, 'failed', 'M12 3L2 20h20zM12 9v4m0 3v.3'],
     ]) {
-      const card = node('div', null, 'metric');
-      card.append(node('span', title), node('strong', value));
+      const card = node('div', null, 'metric panel ' + type);
+      card.append(node('span', title), node('strong', value), icon(path));
       metrics.append(card);
     }
     const block = node('div', null, 'panel');
@@ -177,7 +203,7 @@
         : { '群名称': name, '群号': id, '群备注': row.group_remark, '群人数': count };
       const item = button(null, () => details(friends ? '好友详情' : '群聊详情', fields, friends && id),
         'record contacts-grid');
-      item.append(node('span', name || '未命名', 'truncate'), node('span', id, 'minor'),
+      item.append(identityLabel(name || '未命名', id, !friends), node('span', id, 'minor'),
         node('span', friends ? row.remark || '—' : count, 'truncate minor'));
       box.append(item);
     }

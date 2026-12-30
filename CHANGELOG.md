@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.3.0] - 2026-12-29
+
+### Added
+- 按平台与 Bot 保存 SQLite 好友申请记录，支持 QQ 号和 UID 关联、重复事件过滤、过期清理。
+- 新增管理员私聊指令 `/申请记录`、`/申请详情` 及英文别名。
+- 为提示词与回执增加申请次数和历史变量，默认向模型提供最近 5 条历史记录。
+
+### Changed
+- 每次好友申请使用独立模型会话，分开记录审批决定和实际执行状态。
+- 陌生人申请通过后，转发回执可通过新增好友的 UID 核对 QQ 号，核实后同步补全历史。
+
 ## [v1.2.2] - 2026-11-25
 
 ### Fixed

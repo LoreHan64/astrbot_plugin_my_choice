@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.4.0] - 未发布
+
+### Changed
+- 自 v1.4.0 起，插件显示名称由「Friend Request Handler」改为「My Choice · 社交自主权」。内部标识 `astrbot_plugin_my_choice` 保持不变，已有配置和申请记录无需迁移。
+
+### Added
+- 新增内嵌「社交管理」面板，适配手机、电脑及深浅主题，复用 AstrBot 登录与端口。
+- 可按 Bot 查看申请统计、筛选和分页查询申请记录，搜索好友和群聊，从好友详情跳转到申请记录。
+- 可在面板中编辑现有插件配置，保存前校验字段并检查配置是否已更新。
+- 面板需要 AstrBot 4.26.0 及以上版本，插件核心功能仍兼容 4.21.0。
+
 ## [v1.3.0] - 2026-12-29
 
 ### Added

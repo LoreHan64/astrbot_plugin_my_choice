@@ -123,3 +123,19 @@
   .settings-actions p { flex: 1 1 115px; }
   .settings-actions button { flex: 0 0 auto; }
 }
+
+.scope-bar, .scope-tools {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.scope-bar { margin-bottom: var(--gap); }
+.scope-bar select { min-width: 0; width: 100%; }
+.scope-bar .minor { overflow-wrap: anywhere; }
+.scope-tools { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto auto; }
+.scope-tools [hidden], .scope-tools[hidden] { display: none; }
+@media (max-width: 720px) {
+  .scope-bar, .scope-tools { grid-template-columns: auto minmax(0, 1fr); }
+  .scope-bar .minor, .scope-tools select { grid-column: 1 / -1; }
+}

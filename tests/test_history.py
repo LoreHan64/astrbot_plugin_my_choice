@@ -73,6 +73,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.p = Plugin.__new__(Plugin)
+        self.p.profiles = {}
         self.p._store = RequestHistory(Path(tmp.name) / "requests.db")
         self.p._store.initialize(90)
         self.p._init_lock = asyncio.Lock()
@@ -94,6 +95,36 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
     async def handle(self, comment, **kwargs):
         await self.p._handle_friend_request(self.event, {"flag": "u_example", "user_id": 0,
                                              "time": int(time.time()), "comment": comment, **kwargs})
+
+    async def test_account_rules_and_receipt_isolation(self):
+        self.p.profiles[("qq", "123")] = {
+            "handling_mode": "auto_accept", "request_history": {"enabled": False},
+            "list_commands": {"enable_list_commands": False},
+        }
+        await self.handle("独立", user_id=333)
+        self.assertTrue(self.api.await_args.kwargs["approve"])
+        self.llm.assert_not_awaited()
+        self.p.context.send_message.assert_not_awaited()
+        self.assertFalse(self.p._store.query(("qq", "123")))
+        self.assertFalse(self.p._list_config(self.event)["enable_list_commands"])
+        self.event.get_platform_id = lambda: "other"
+        await self.handle("默认", user_id=333)
+        self.assertFalse(self.api.await_args.kwargs["approve"])
+        self.llm.assert_awaited_once()
+        self.p.context.send_message.assert_awaited_once()
+        self.assertEqual(len(self.p._store.query(("other", "123"))), 1)
+
+    async def test_retention_per_account(self):
+        for account in ("123", "456", "789"):
+            req = Request(("qq", account), "333", "", "", "auto_reject",
+                          int(time.time()) - 100 * 86400, "flag")
+            self.p._store.begin(req, 5, 0)
+        self.p.profiles[("qq", "456")] = {"request_history": {"retention_days": 0}}
+        self.p.profiles[("qq", "789")] = {"request_history": {"enabled": False}}
+        self.p._store.next_cleanup = 0
+        self.p._store.initialize(self.p._retention)
+        for account in ("123", "456", "789"):
+            self.assertEqual(len(self.p._store.query(("qq", account))), int(account != "123"))
 
     async def test_history_and_receipt(self):
         await self.handle("留言{history}")
@@ -177,6 +208,16 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         for invalid in (None, "invalid"):
             self.p.config["request_history"] = {"retention_days": invalid}
             self.assertEqual(self.p._days(), 0)
+
+    async def test_broken_profiles_do_not_apply_global_rules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "account_settings.json"
+            path.write_text("{", encoding="utf-8")
+            tools = self.p._ensure_store.__globals__["StarTools"]
+            with patch.object(tools, "get_data_dir", return_value=path.parent):
+                with self.assertRaises(RuntimeError):
+                    await self.p.initialize()
+            self.assertEqual(path.read_text(), "{")
 
     async def test_initialize_data_directory(self):
         tmp = tempfile.TemporaryDirectory()

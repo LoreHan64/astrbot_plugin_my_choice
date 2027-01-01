@@ -10,7 +10,7 @@ from astrbot.api.message_components import Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools, register
 
 from .request_history import Request, RequestHistory, display_time, history_values, result
-from .web_api import WebAPI
+from .web_api import WebAPI, load_profiles
 
 # 协议端（NapCat / LLOneBot / Lagrange）个别情况下会把 user_id 上报成 null 或空串，
 # 直接渲染会让通知里的 QQ 号变成空白，这里统一兜底成一个可读占位。
@@ -58,18 +58,32 @@ class FriendRequestHandlerPlugin(Star):
         self._recent = {}
         self._init_lock = asyncio.Lock()
 
-    def _settings(self):
-        return self.config.get("request_history") or {}
+    def _effective(self, scope):
+        return self.profiles.get(scope, self.config)
 
-    def _days(self):
+    def _settings(self, scope=None):
+        config = self._effective(scope) if scope else self.config
+        return config.get("request_history") or {}
+
+    def _days(self, scope=None):
         try:
-            return max(0, int(self._settings().get("retention_days", 90)))
+            return max(0, int(self._settings(scope).get("retention_days", 90)))
         except (TypeError, ValueError, OverflowError):
             logger.warning("[My Choice] 记录保留天数无效，暂不清理历史记录")
             return 0
 
+    def _retention(self, scope):
+        return self._days(scope) if self._settings(scope).get("enabled", True) else 0
+
     async def initialize(self):
-        if self._settings().get("enabled", True):
+        directory = StarTools.get_data_dir("astrbot_plugin_my_choice")
+        self.profile_path = directory / "account_settings.json"
+        # Never silently apply global approvals or retention to an unreadable profile.
+        try:
+            self.profiles = await asyncio.to_thread(load_profiles, self.profile_path)
+        except Exception as exc:
+            raise RuntimeError(f"无法加载账号配置，请检查 {self.profile_path}") from exc
+        if self._settings().get("enabled", True) or self.profiles:
             await self._ensure_store()
         self._web = WebAPI(self)
         self._web.register()
@@ -82,9 +96,9 @@ class FriendRequestHandlerPlugin(Star):
         async with self._init_lock:
             if self._store is None:
                 try:
-                    path = StarTools.get_data_dir("astrbot_plugin_my_choice") / "requests.db"
+                    path = self.profile_path.with_name("requests.db")
                     store = RequestHistory(path)
-                    await asyncio.to_thread(store.initialize, self._days())
+                    await asyncio.to_thread(store.initialize, self._retention)
                     self._store = store
                 except Exception as exc:
                     logger.warning(f"[FriendRequestHandler] 申请记录初始化失败：{exc}")
@@ -193,12 +207,13 @@ class FriendRequestHandlerPlugin(Star):
 
         identity_uid = _request_uid(raw_message)
         uid = "" if user_id else identity_uid  # 保持原有补查条件
-        mode = self.config.get("handling_mode", "llm_chat")
-        cfg = self._settings()
+        scope = self._scope(event)
+        config = dict(self._effective(scope))
+        mode = config.get("handling_mode", "llm_chat")
+        cfg = config.get("request_history") or {}
         store = None
         record_id, count, rows = None, 0, []
         if cfg.get("enabled", True):
-            scope = self._scope(event)
             stamp = str(raw_message.get("time") or "")
             timestamp = int(stamp) if re.fullmatch(r"[0-9]{1,10}", stamp) else 0
             req = Request(scope, user_id, identity_uid, comment, mode, timestamp, str(flag or ""))
@@ -212,7 +227,7 @@ class FriendRequestHandlerPlugin(Star):
             if store:
                 try:
                     limit = max(1, min(20, int(cfg.get("history_limit", 5))))
-                    entry = await asyncio.to_thread(store.begin, req, limit, self._days())
+                    entry = await asyncio.to_thread(store.begin, req, limit, self._retention)
                     if entry is None:
                         return
                     record_id, count, rows = entry
@@ -242,10 +257,10 @@ class FriendRequestHandlerPlugin(Star):
             values = history_values(count, rows, cfg.get("include_reason", True))
             if not cfg.get("inject_history", True) or not record_id:
                 values = dict.fromkeys(values, "")
-            approve, reason = await self._decide_by_llm_chat(user_id, comment, event, values)
+            approve, reason = await self._decide_by_llm_chat(user_id, comment, event, values, config)
             result_text = "聊天模型判定为同意" if approve else "聊天模型判定为拒绝"
 
-        fwd_settings = self.config.get("forward_settings", {}) or {}
+        fwd_settings = config.get("forward_settings", {}) or {}
         target_umo = fwd_settings.get("forward_target_umo", "") if fwd_settings.get("enable_forward") else ""
         before = None
         if uid and flag and approve and target_umo:
@@ -307,8 +322,8 @@ class FriendRequestHandlerPlugin(Star):
             except Exception as e:
                 logger.error(f"[FriendRequestHandler] 转发通知失败: {e}")
 
-    async def _get_system_prompt(self, event: AstrMessageEvent) -> str:
-        persona_id = self.config.get("persona_id", "")
+    async def _get_system_prompt(self, event: AstrMessageEvent, config) -> str:
+        persona_id = config.get("persona_id", "")
         persona = None
         try:
             if persona_id:
@@ -349,7 +364,7 @@ class FriendRequestHandlerPlugin(Star):
         if event.get_platform_name() != "aiocqhttp" or not event.is_private_chat():
             await self._reply(event, "请在 QQ 私聊中使用。")
             return
-        if not self._settings().get("enabled", True):
+        if not self._settings(self._scope(event)).get("enabled", True):
             await self._reply(event, "申请记录功能已关闭。")
             return
         if identity and not (_normalize_user_id(identity) or _request_uid({"uid": identity})):
@@ -403,8 +418,8 @@ class FriendRequestHandlerPlugin(Star):
             empty_text="当前没有加入任何群聊。",
         )
 
-    def _list_config(self) -> dict:
-        cfg = self.config.get("list_commands") or {}
+    def _list_config(self, event) -> dict:
+        cfg = self._effective(self._scope(event)).get("list_commands") or {}
         return cfg if isinstance(cfg, dict) else {}
 
     def _get_onebot_client(self, event: AstrMessageEvent):
@@ -517,7 +532,7 @@ class FriendRequestHandlerPlugin(Star):
     ) -> None:
         """通用的列表指令处理流程：校验 -> 拉取 -> 合并转发 -> 结束事件。"""
         try:
-            cfg = self._list_config()
+            cfg = self._list_config(event)
 
             if not cfg.get("enable_list_commands", True):
                 await self._reply(event, "管理员已关闭列表查询功能。")
@@ -614,10 +629,10 @@ class FriendRequestHandlerPlugin(Star):
             logger.debug(f"[FriendRequestHandler] 获取 Bot 登录信息失败，使用默认值: {e}")
         return uin, nickname
 
-    async def _decide_by_llm_chat(self, user_id: str, comment: str, event: AstrMessageEvent, values: dict) -> tuple[bool, str]:
-        provider_id = self.config.get("chat_provider", "")
+    async def _decide_by_llm_chat(self, user_id: str, comment: str, event: AstrMessageEvent, values: dict, config: dict) -> tuple[bool, str]:
+        provider_id = config.get("chat_provider", "")
 
-        prompt_template = self.config.get("llm_prompt", "用户 {user_id} 申请添加你为好友，验证留言为：「{comment}」。请根据你的人设判断是否同意该好友申请。\n请务必以 JSON 格式回复，不要包含其他无关内容。JSON 的格式如下：\n{\n  \"decision\": \"APPROVE\" 或 \"REJECT\",\n  \"reason\": \"你决定同意或拒绝的具体理由\"\n}")
+        prompt_template = config.get("llm_prompt", "用户 {user_id} 申请添加你为好友，验证留言为：「{comment}」。请根据你的人设判断是否同意该好友申请。\n请务必以 JSON 格式回复，不要包含其他无关内容。JSON 的格式如下：\n{\n  \"decision\": \"APPROVE\" 或 \"REJECT\",\n  \"reason\": \"你决定同意或拒绝的具体理由\"\n}")
         if values["history"]:
             values["history"] = (
                 f"【此前申请共 {values['history_count']} 次，最近记录优先】"
@@ -628,7 +643,7 @@ class FriendRequestHandlerPlugin(Star):
         prompt = _render_template(prompt_template, user_id=user_id, comment=comment, **values)
 
         try:
-            system_prompt = await self._get_system_prompt(event)
+            system_prompt = await self._get_system_prompt(event, config)
 
             if provider_id:
                 provider = await self.context.provider_manager.get_provider_by_id(provider_id)

@@ -34,6 +34,7 @@ class ReceiptTest(unittest.IsolatedAsyncioTestCase):
     async def handle(self, replies, flag="u_abc-123", user_id=0, approve=True, forward=True):
         plugin = Plugin.__new__(Plugin)
         plugin.context = SimpleNamespace(send_message=AsyncMock())
+        plugin.profiles = {}
         plugin.config = {
             "request_history": {"enabled": False},
             "handling_mode": "auto_accept" if approve else "auto_reject",
@@ -41,7 +42,7 @@ class ReceiptTest(unittest.IsolatedAsyncioTestCase):
         }
         call = AsyncMock(side_effect=replies)
         event = SimpleNamespace(bot=SimpleNamespace(api=SimpleNamespace(call_action=call)),
-                                get_self_id=lambda: "10001")
+                                get_platform_id=lambda: "qq", get_self_id=lambda: "10001")
         with patch("asyncio.sleep", new_callable=AsyncMock):
             await plugin._handle_friend_request(event, {"flag": flag, "user_id": user_id})
         actions = [c.args[0] for c in call.await_args_list]

@@ -92,7 +92,13 @@ class RequestHistory:
     def _cleanup(self, db, days):
         now = int(time.time())
         if days and now >= self.next_cleanup:
-            db.execute("DELETE FROM requests WHERE request_time < ?", (now - days * 86400,))
+            scopes = db.execute("SELECT DISTINCT platform_id,self_id FROM requests WHERE request_type='friend'").fetchall()
+            for platform, account in scopes:
+                scope = (platform, account)
+                keep = days(scope) if callable(days) else days
+                if keep:
+                    db.execute(f"DELETE FROM requests WHERE {_SCOPE} AND request_time < ?",
+                               (*scope, now - keep * 86400))
             self.next_cleanup = now + 86400
 
     @staticmethod

@@ -235,6 +235,7 @@
       $('settings').hidden = false;
       if (!settings) {
         settings = window.createSettings($('settings'), { get, post });
+        settings.populate(state.bots);
         await settings.open();
       }
       return;
@@ -297,6 +298,7 @@
     try {
       const { bots } = await get('bots');
       state.bots = bots;
+      settings?.populate(bots);
       $('bot').replaceChildren(...bots.map(bot => new Option(
         bot.self_id + ' · ' + bot.platform_id + (bot.online ? '' : '（离线）'),
         JSON.stringify([bot.platform_id, bot.self_id]),

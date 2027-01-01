@@ -12,7 +12,61 @@ window.createSettings = function createSettings(container, { get, post }) {
   save.type = "submit";
   bar.append(status, reload, save);
   form.append(fields, bar);
-  container.replaceChildren(form);
+  const scopeBar = element("div", "panel scope-bar");
+  const target = element("select");
+  target.setAttribute("aria-label", "设置范围");
+  target.add(new Option("全局默认", ""));
+  const source = element("select");
+  source.setAttribute("aria-label", "复制来源");
+  const copy = button("复制到草稿", () => request("copy"));
+  const reset = button("恢复跟随默认", () => {
+    if (resetPending) return request("reset");
+    resetPending = true;
+    reset.textContent = "确认恢复";
+    show("再次点击将删除本账号的独立设置，改为跟随全局默认。");
+  });
+  const note = element("p", "minor");
+  const tools = element("div", "scope-tools");
+  tools.append(source, copy, reset);
+  scopeBar.append(element("strong", "", "设置范围"), target, note, tools);
+  container.replaceChildren(scopeBar, form);
+  let selected = "", resetPending = false, copied = false;
+  const params = key => {
+    if (!key) return {};
+    const [platform_id, self_id] = JSON.parse(key);
+    return { platform_id, self_id };
+  };
+  target.onchange = () => request("load", target.value);
+
+  function populate(bots) {
+    target.length = 1;
+    for (const bot of bots) {
+      const key = JSON.stringify([bot.platform_id, bot.self_id]);
+      target.add(new Option(bot.self_id + " · " + bot.platform_id + (bot.online ? "" : "（离线）"), key));
+    }
+    if (selected && !Array.from(target.options).some(o => o.value === selected)) {
+      const bot = params(selected);
+      target.add(new Option(bot.self_id + " · " + bot.platform_id + "（离线）", selected));
+    }
+    if (data) refreshScope();
+  }
+
+  function describe() {
+    if (!selected) return "适用于所有跟随默认设置的账号";
+    return data.independent ? "当前账号使用独立设置" : "当前账号跟随全局默认，保存后将独立生效";
+  }
+
+  function refreshScope() {
+    target.value = selected;
+    tools.hidden = !selected;
+    reset.hidden = !data.independent;
+    source.replaceChildren(...Array.from(target.options)
+      .filter(option => option.value && option.value !== selected)
+      .map(option => new Option("从 " + option.text + " 复制", option.value)));
+    source.hidden = copy.hidden = !source.length;
+    note.textContent = describe();
+    save.textContent = selected ? "保存到 " + data.self_id : "保存默认设置";
+  }
   let data, baseline, discardPending = false, busy = false, changed = false;
   const controls = new Map();
   const sections = new Map();
@@ -101,7 +155,8 @@ window.createSettings = function createSettings(container, { get, post }) {
     status.textContent = message;
     status.classList.toggle("error", error);
     fields.disabled = reload.disabled = busy;
-    save.disabled = busy || !changed;
+    target.disabled = source.disabled = copy.disabled = reset.disabled = busy || changed || !data;
+    save.disabled = busy || (!changed && !(selected && data && !data.independent));
   }
 
   function inputFor(key, spec, value) {
@@ -175,7 +230,7 @@ window.createSettings = function createSettings(container, { get, post }) {
     parent.append(row);
   }
 
-  function render(response) {
+  function render(response, draft = false) {
     data = response;
     controls.clear();
     sections.clear();
@@ -198,7 +253,9 @@ window.createSettings = function createSettings(container, { get, post }) {
       fields.append(panel);
     }
     selectSection(current);
-    baseline = JSON.stringify(read());
+    copied = draft;
+    if (!draft) baseline = JSON.stringify(read());
+    refreshScope();
     update();
   }
 
@@ -226,7 +283,7 @@ window.createSettings = function createSettings(container, { get, post }) {
     }
     fields.querySelector(".mode-note").textContent = model
       ? "未指定模型或人设时，跟随当前会话的默认设置。"
-      : "保存后所有账号将" + sections.get("").summary.textContent + "好友申请，不调用模型。";
+      : "保存后将" + sections.get("").summary.textContent + "好友申请，不调用模型。";
     sections.get("forward_settings").summary.textContent = forward.enable_forward ? "已开启" : "已关闭";
     sections.get("request_history").summary.textContent = !history.enabled ? "已关闭"
       : history.retention_days === 0 ? "永久保留" : "保留 " + (history.retention_days ?? "—") + " 天";
@@ -246,27 +303,47 @@ window.createSettings = function createSettings(container, { get, post }) {
     const prompt = controls.get("llm_prompt");
     prompt.required = config.handling_mode === "llm_chat";
     prompt.setCustomValidity(prompt.required && !prompt.value.trim() ? "请填写好友审批提示词" : "");
-    changed = JSON.stringify(config) !== baseline;
-    show(changed ? "有未保存的修改" : "设置对所有账号生效");
+    changed = copied || JSON.stringify(config) !== baseline;
+    show(changed ? "有未保存的修改，请先保存或重新读取" : describe());
   }
 
-  async function request(saveChanges) {
+  function cancelReset() {
+    resetPending = false;
+    reset.textContent = "恢复跟随默认";
+  }
+
+  async function request(action, key = selected) {
     if (busy) return;
     discardPending = false;
+    cancelReset();
     reload.textContent = "重新读取";
     busy = true;
-    show(saveChanges ? "正在保存…" : "正在读取设置…");
-    let error;
+    const write = action === "save" || action === "reset";
+    show(write ? "正在保存…" : "正在读取设置…");
+    let error, message;
     try {
-      const response = saveChanges
-        ? await post("settings", { config: read(), revision: data.revision })
-        : await get("settings");
-      render(response);
+      const scope = params(key);
+      const from = action === "copy" ? params(source.value) : scope;
+      const response = write
+        ? await post("settings", { ...scope, config: read(), revision: data.revision, reset: action === "reset" })
+        : await get("settings", from);
+      if (response.platform_id !== from.platform_id || response.self_id !== from.self_id) {
+        throw new Error("账号与返回的配置不一致，请刷新页面");
+      }
+      if (action === "copy") {
+        render({ ...data, config: response.config }, true);
+        message = "已复制 " + from.self_id + " 的设置，请核对回执目标后保存";
+      } else {
+        selected = key;
+        render(response);
+        message = (write ? "已保存，" : "") + describe();
+      }
     } catch (err) {
-      error = err.message || (saveChanges ? "保存失败，请重试" : "读取失败，请重试");
+      target.value = selected;
+      error = err.message || "操作失败，请重试";
     } finally {
       busy = false;
-      show(error || (saveChanges ? "已保存，对所有账号生效" : "设置对所有账号生效"), !!error);
+      show(error || message, !!error);
     }
   }
 
@@ -277,10 +354,11 @@ window.createSettings = function createSettings(container, { get, post }) {
       show("重新读取会丢弃未保存的修改");
       return;
     }
-    return request(false);
+    return request("load");
   }
 
   form.addEventListener("input", () => {
+    cancelReset();
     discardPending = false;
     reload.textContent = "重新读取";
     update();
@@ -289,7 +367,7 @@ window.createSettings = function createSettings(container, { get, post }) {
   form.noValidate = true;
   form.addEventListener("submit", event => {
     event.preventDefault();
-    if (!changed || busy) return;
+    if (save.disabled) return;
     for (const el of controls.values()) {
       if (el.validity.valid) continue;
       selectSection(el.name.includes(".") ? el.name.split(".")[0] : "");
@@ -299,7 +377,7 @@ window.createSettings = function createSettings(container, { get, post }) {
       el.reportValidity();
       return;
     }
-    request(true);
+    request("save");
   });
-  return { open: load, dirty: () => changed };
+  return { open: load, populate, dirty: () => changed };
 };

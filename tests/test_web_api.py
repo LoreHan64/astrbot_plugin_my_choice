@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from request_history import Request, RequestHistory
-from web_api import PLUGIN, PanelError, WebAPI
+from web_api import PLUGIN, PanelError, WebAPI, load_profiles
 
 
 class Config(dict):
@@ -38,7 +38,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         )
         self.plugin = SimpleNamespace(
             config=Config(), context=self.context,
-            _settings=lambda: self.plugin.config.get("request_history", {}),
+            profiles={}, profile_path=Path(folder.name) / "account_settings.json",
+            _settings=lambda scope=None: self.plugin.profiles.get(scope, self.plugin.config).get("request_history", {}),
             _ensure_store=AsyncMock(return_value=self.store),
         )
         self.api = WebAPI(self.plugin)
@@ -110,6 +111,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             await self.api.contacts(self.req)
 
     async def test_settings_saves_and_conflicts(self):
+        self.req.query = {}
         initial = await self.api.settings(self.req)
         self.assertNotIn("secret", str(initial))
         self.assertEqual(initial["providers"], ["model"])
@@ -123,7 +125,58 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             await self.api.save_settings(self.req)
         self.assertEqual(error.exception.code, 409)
 
+    async def test_account_copy_restart_and_reset(self):
+        first = await self.api.settings(self.req)
+        self.assertFalse(first["independent"])
+        first["config"]["handling_mode"] = "auto_reject"
+        first["config"]["request_history"]["enabled"] = False
+        self.req.json = AsyncMock(return_value=first)
+        saved = await self.api.save_settings(self.req)
+        self.assertTrue(saved["independent"])
+        self.assertFalse((await self.api.history(self.req))["enabled"])
+        self.assertEqual(self.plugin.config, {})
+        self.req.query["self_id"] = "200"
+        self.assertTrue((await self.api.history(self.req))["enabled"])
+        second = await self.api.settings(self.req)
+        second["config"] = saved["config"]
+        self.req.json.return_value = second
+        copied = await self.api.save_settings(self.req)
+        self.plugin.profiles = load_profiles(self.plugin.profile_path)
+        self.assertEqual((await self.api.settings(self.req))["config"], saved["config"])
+        self.plugin.config["handling_mode"] = "auto_accept"
+        self.req.json.return_value = dict(copied, reset=True)
+        reset = await self.api.save_settings(self.req)
+        self.assertFalse(reset["independent"])
+        self.assertEqual(reset["config"]["handling_mode"], "auto_accept")
+        self.assertEqual(load_profiles(self.plugin.profile_path), {self.scope: saved["config"]})
+
+    async def test_account_conflicts_and_failed_write(self):
+        original = await self.api.settings(self.req)
+        self.req.json = AsyncMock(return_value=dict(original, self_id="200"))
+        with self.assertRaises(PanelError) as error:
+            await self.api.save_settings(self.req)
+        self.assertEqual(error.exception.code, 409)
+        self.req.json.return_value = original
+        with patch("web_api._write_profiles", side_effect=OSError), self.assertRaises(OSError):
+            await self.api.save_settings(self.req)
+        self.assertFalse(self.plugin.profiles)
+        self.plugin.config["handling_mode"] = "auto_reject"
+        with self.assertRaises(PanelError):
+            await self.api.save_settings(self.req)
+        self.req.query["self_id"] = "999"
+        with self.assertRaises(PanelError):
+            await self.api.settings(self.req)
+
+    async def test_offline_profile_without_history(self):
+        self.plugin.config["request_history"] = {"enabled": False}
+        self.plugin.profiles[("old", "100")] = {"handling_mode": "auto_reject"}
+        self.assertEqual(len((await self.api.bots(self.req))["bots"]), 3)
+        self.req.query["platform_id"] = "old"
+        self.assertTrue((await self.api.settings(self.req))["independent"])
+        self.assertTrue((await self.api.history(self.req))["enabled"])
+
     async def test_validation_and_rollback(self):
+        self.req.query = {}
         initial = await self.api.settings(self.req)
         self.req.json = AsyncMock(return_value=initial)
         for invalid in (0, True, "5", 21):
@@ -146,6 +199,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.plugin.config, {})
 
     async def test_nested_config_survives_failed_write(self):
+        self.req.query = {}
         config = self.plugin.config
         config["request_history"] = {"retention_days": 7}
         payload = await self.api.settings(self.req)

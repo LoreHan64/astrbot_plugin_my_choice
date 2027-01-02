@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime
 from functools import lru_cache, wraps
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 PLUGIN = "astrbot_plugin_my_choice"
 _LOG = logging.getLogger(__name__)
@@ -47,6 +48,35 @@ def _config(values, schema=None, validate=False):
                     raise PanelError(f"请检查「{field['description']}」的值")
         result[key] = value
     return result
+
+
+def load_profiles(path):
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    profiles = {}
+    if not isinstance(records, list):
+        raise ValueError("账号配置格式无效")
+    for row in records:
+        scope = row["platform_id"], row["self_id"]
+        if not all(isinstance(v, str) and v for v in scope) or scope in profiles:
+            raise ValueError("账号标识无效或重复")
+        profiles[scope] = _config(row["config"], validate=True)
+    return profiles
+
+
+def _write_profiles(path, profiles):
+    records = [dict(platform_id=p, self_id=s, config=config)
+               for (p, s), config in profiles.items()]
+    with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        tmp = Path(temp.name)
+        try:
+            temp.write(json.dumps(records, ensure_ascii=False, indent=2).encode())
+            temp.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _revision(config):
@@ -175,8 +205,8 @@ class WebAPI:
                     bots[str(meta.id), str(account)] = client
         return bots
 
-    async def _store(self):
-        if not self.plugin._settings().get("enabled", True):
+    async def _store(self, scope):
+        if not self.plugin._settings(scope).get("enabled", True):
             return None
         store = await self.plugin._ensure_store()
         if store is None:
@@ -192,7 +222,7 @@ class WebAPI:
                 known = await asyncio.to_thread(_known_bots, store)
         return {"bots": [
             {"platform_id": p, "self_id": s, "online": (p, s) in online}
-            for p, s in sorted(known | online.keys(), key=lambda k: (k not in online, k))
+            for p, s in sorted(known | online.keys() | self.plugin.profiles.keys(), key=lambda k: (k not in online, k))
         ]}
 
     @staticmethod
@@ -203,10 +233,10 @@ class WebAPI:
         return scope
 
     async def history(self, request):
-        store = await self._store()
+        scope = self._scope(request.query)
+        store = await self._store(scope)
         if not store:
             return dict(enabled=False, items=[], total=0, today=0, approved=0, rejected=0, failed=0)
-        scope = self._scope(request.query)
         return await asyncio.to_thread(_history, store, scope, request.query)
 
     async def contacts(self, request):
@@ -243,8 +273,28 @@ class WebAPI:
                 items.append(item)
         return {"items": items}
 
+    async def _target(self, params):
+        if "platform_id" not in params and "self_id" not in params:
+            return None
+        scope = self._scope(params)
+        if not all(isinstance(v, str) for v in scope):
+            raise PanelError("账号格式无效")
+        if scope not in self.plugin.profiles and scope not in self._online():
+            bots = (await self.bots(None))["bots"]
+            if not any(self._scope(bot) == scope for bot in bots):
+                raise PanelError("账号不可用，请刷新后重试", 404)
+        return scope
+
+    def _snapshot(self, scope):
+        independent = scope in self.plugin.profiles
+        values = _config(self.plugin.profiles.get(scope, self.plugin.config))
+        return dict(config=values, independent=independent,
+                    revision=_revision([scope, independent, values]))
+
     async def settings(self, request):
-        values = _config(self.plugin.config)
+        return self._response(await self._target(request.query))
+
+    def _response(self, scope):
 
         def field(item, key):
             return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
@@ -260,13 +310,37 @@ class WebAPI:
             name = field(persona, "name")
             if isinstance(name, str) and name:
                 personas.append(name)
-        return dict(config=values, schema=_schema(), revision=_revision(values),
+        target = dict(platform_id=scope[0], self_id=scope[1]) if scope else {}
+        return dict(**target, **self._snapshot(scope), schema=_schema(),
                     providers=providers, personas=personas)
 
     async def save_settings(self, request):
         payload = await request.json()
         if not isinstance(payload, dict):
             raise PanelError("配置格式无效")
+        scope = await self._target(payload)
+        reset = payload.get("reset") is True
+        if reset and not scope:
+            raise PanelError("请选择要恢复默认设置的账号")
+        if not reset:
+            values = self._validate(payload)
+        async with self._lock:
+            if payload.get("revision") != self._snapshot(scope)["revision"]:
+                raise PanelError("配置已被更新，请重新读取后重试", 409)
+            if scope:
+                profiles = self.plugin.profiles.copy()
+                if reset:
+                    profiles.pop(scope, None)
+                else:
+                    profiles[scope] = values
+                await asyncio.to_thread(_write_profiles, self.plugin.profile_path, profiles)
+                self.plugin.profiles = profiles
+            else:
+                await self._save_defaults(values)
+            return self._response(scope)
+
+    @staticmethod
+    def _validate(payload):
         values = _config(payload.get("config"), validate=True)
         if values["handling_mode"] == "llm_chat" and not values["llm_prompt"].strip():
             raise PanelError("请填写好友审批提示词")
@@ -275,24 +349,23 @@ class WebAPI:
             r"[^:\s]+:[^:\s]+:\S+", forwarding["forward_target_umo"]
         ):
             raise PanelError("请填写完整的转发对象 UMO")
-        async with self._lock:
-            config = self.plugin.config
-            if payload.get("revision") != _revision(_config(config)):
-                raise PanelError("配置已被更新，请刷新后重试", 409)
-            before = deepcopy(dict(config))
-            try:
-                save = getattr(config, "save_config_async", None)
-                if callable(save):
-                    # AstrBot returns False if a newer snapshot was committed.
-                    if await save(values) is False:
-                        raise PanelError("配置已被更新，请刷新后重试", 409)
-                else:
-                    await asyncio.to_thread(config.save_config, values)
-            except PanelError:
-                raise
-            except Exception:
-                if _config(config) == values:
-                    config.clear()
-                    config.update(before)
-                raise
-            return await self.settings(request)
+        return values
+
+    async def _save_defaults(self, values):
+        config = self.plugin.config
+        before = deepcopy(dict(config))
+        try:
+            save = getattr(config, "save_config_async", None)
+            if callable(save):
+                # AstrBot returns False if a newer snapshot was committed.
+                if await save(values) is False:
+                    raise PanelError("配置已被更新，请刷新后重试", 409)
+            else:
+                await asyncio.to_thread(config.save_config, values)
+        except PanelError:
+            raise
+        except Exception:
+            if _config(config) == values:
+                config.clear()
+                config.update(before)
+            raise
